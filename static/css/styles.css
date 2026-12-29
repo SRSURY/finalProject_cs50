@@ -26,3 +26,49 @@ body {
     width: min(100% - 3rem, 48rem);
     margin: 3rem auto;
 }
+
+
+.poster-card {
+        position: relative;
+        aspect-ratio: 2 / 3;
+        border-radius: 10px;
+        overflow: hidden;
+        background-color: #1c1f26;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .poster-card:hover {
+        transform: scale(1.04);
+        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.35);
+        z-index: 2;
+    }
+
+    .poster-card img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .poster-overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        padding: 1rem;
+        background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.2) 50%, transparent 100%);
+        color: #fff;
+    }
+
+    .poster-remove {
+        position: absolute;
+        top: 0.5rem;
+        right: 0.5rem;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+    }
+
+    .poster-card:hover .poster-remove {
+        opacity: 1;
+    }
