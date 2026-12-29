@@ -1,0 +1,106 @@
+{% extends "layout.html" %}
+
+{% block title %}Settings | My Library{% endblock %}
+
+{% block main %}
+    <div class="container py-4">
+    <h2 class="mb-4">Settings</h2>
+
+    <div class="row">
+        <!-- Left sidebar tabs -->
+        <div class="col-md-3 mb-3">
+            <div class="list-group" id="settings-tabs" role="tablist">
+                <button class="list-group-item list-group-item-action active" data-bs-toggle="list" data-bs-target="#profile" type="button">
+                    Profile
+                </button>
+                <button class="list-group-item list-group-item-action" data-bs-toggle="list" data-bs-target="#preferences" type="button">
+                    Preferences
+                </button>
+                <button class="list-group-item list-group-item-action" data-bs-toggle="list" data-bs-target="#security" type="button">
+                    Security
+                </button>
+                <button class="list-group-item list-group-item-action text-danger" data-bs-toggle="list" data-bs-target="#danger" type="button">
+                    Danger Zone
+                </button>
+            </div>
+        </div>
+
+        <!-- Right content panels -->
+        <div class="col-md-9">
+            <div class="tab-content">
+                <!-- Profile Tab -->
+                <div class="tab-pane fade show active" id="profile">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Profile</h5>
+                            <form action="/settings" method="post">
+                                <input type="hidden" name="action" value="update_profile">
+                                <div class="mb-3">
+                                    <label class="form-label">Username</label>
+                                    <input class="form-control" type="text" name="username" value="{{ user['username'] }}" required>
+                                </div>
+                                <button class="btn btn-primary" type="submit">Save Changes</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Preferences Tab -->
+                <div class="tab-pane fade" id="preferences">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Preferences</h5>
+                            <form action="/settings" method="post">
+                                <input type="hidden" name="action" value="update_preferences">
+                                <div class="mb-3">
+                                    <label class="form-label">Theme</label>
+                                    <select class="form-select" name="theme">
+                                        <option value="light" {% if session.get('theme') == 'light' %}selected{% endif %}>Light</option>
+                                        <option value="dark" {% if session.get('theme') == 'dark' %}selected{% endif %}>Dark</option>
+                                    </select>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Default Home Filter</label>
+                                    <select class="form-select" name="default_media">
+                                        <option value="all" {% if session.get('default_media') == 'all' %}selected{% endif %}>All Media</option>
+                                        <option value="movie" {% if session.get('default_media') == 'movie' %}selected{% endif %}>Movies</option>
+                                        <option value="series" {% if session.get('default_media') == 'series' %}selected{% endif %}>Series</option>
+                                        <option value="book" {% if session.get('default_media') == 'book' %}selected{% endif %}>Books</option>
+                                        <option value="music" {% if session.get('default_media') == 'music' %}selected{% endif %}>Music</option>
+                                    </select>
+                                </div>
+                                <button class="btn btn-primary" type="submit">Save Preferences</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Security Tab -->
+                <div class="tab-pane fade" id="security">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Security</h5>
+                            <p class="text-muted">Update your account password to keep your library secure.</p>
+                            <a href="/change_pass" class="btn btn-outline-primary">Change Password</a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Danger Zone Tab -->
+                <div class="tab-pane fade" id="danger">
+                    <div class="card border-danger">
+                        <div class="card-body">
+                            <h5 class="card-title text-danger">Delete Account</h5>
+                            <p class="text-muted">This permanently deletes your account and all your saved data.</p>
+                            <form action="/settings" method="post" onsubmit="return confirm('Are you sure you want to delete your account? This cannot be undone.');">
+                                <input type="hidden" name="action" value="delete_account">
+                                <button class="btn btn-danger" type="submit">Delete My Account</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

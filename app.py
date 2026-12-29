@@ -7,11 +7,11 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 load_dotenv()
 
-
 def get_db():
     if "db" not in g:
         g.db = sqlite3.connect(current_app.config["DATABASE"])
         g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
 
 
@@ -20,16 +20,18 @@ def close_db(error=None):
     if db is not None:
         db.close()
 
+
 app = Flask(__name__, instance_relative_config=True)
 app.config["DATABASE"] = os.path.join(app.instance_path, "library.db")
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY")
+app.teardown_appcontext(close_db)
+
 
 @app.route("/")
 def index():
     if session.get("user_id") is None:
         return redirect("/register")
     return render_template("index.html")
-
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -66,7 +68,7 @@ def login():
 def logout():
     """Log user out"""
     session.clear()
-    return redirect("/")
+    return redirect("/login")
 
 
 @app.route("/register", methods=["GET", "POST"])
@@ -132,7 +134,7 @@ def change_pass():
             return render_template("change_password.html"), 400
 
         # 2. Verify current password against the stored hash
-        user_id = session["id"]
+        user_id = session["user_id"]
         db = get_db()
         user = db.execute(
             "SELECT hash FROM users WHERE id = ?", (user_id,)
@@ -159,3 +161,51 @@ def change_pass():
         return redirect("/")
 
     return render_template("change_password.html")
+
+
+@app.route("/settings", methods=["GET", "POST"])
+def settings():
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    db = get_db()
+    user_id = session["user_id"]
+
+    if request.method == "POST":
+        action = request.form.get("action")
+
+        # 1. Update username
+        if action == "update_profile":
+            new_username = request.form.get("username", "").strip()
+            if not new_username:
+                flash("Username cannot be empty.", "error")
+                return redirect("/settings")
+
+            try:
+                db.execute(
+                    "UPDATE users SET username = ? WHERE id = ?",
+                    (new_username, user_id),
+                )
+                db.commit()
+                flash("Profile updated!", "success")
+            except sqlite3.IntegrityError:
+                flash("That username is already taken.", "error")
+
+        # 2. Save preferences (stored in session for now)
+        elif action == "update_preferences":
+            session["theme"] = request.form.get("theme", "light")
+            session["default_media"] = request.form.get("default_media", "all")
+            flash("Preferences saved!", "success")
+
+        # 3. Delete account
+        elif action == "delete_account":
+            db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            db.commit()
+            session.clear()
+            flash("Your account has been deleted.", "success")
+            return redirect("/register")
+
+        return redirect("/settings")
+
+    user = db.execute("SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
+    return render_template("settings.html", user=user)
