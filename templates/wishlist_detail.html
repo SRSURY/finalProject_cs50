@@ -29,9 +29,15 @@
                             {% if item['release_year'] %}
                                 <small class="text-muted">{{ item['release_year'] }}</small>
                             {% endif %}
+                            <form action="/my-lists/add" method="post" class="mt-auto pt-2">
+                                <input type="hidden" name="media_id" value="{{ item['id'] }}">
+                                <input type="hidden" name="from_wishlist_id" value="{{ wishlist['id'] }}">
+                                <button type="submit" class="btn btn-sm btn-outline-success w-100">✓ Move to My Lists</button>
+                            </form>
                             <form action="/wishlist/{{ wishlist['id'] }}/remove/{{ item['id'] }}" method="post" class="mt-auto pt-2">
                                 <button type="submit" class="btn btn-sm btn-outline-danger w-100">Remove</button>
                             </form>
+                            
                         </div>
                     </div>
                 </div>

@@ -3,6 +3,30 @@
 {% block title %}Favorites | My Library{% endblock %}
 
 {% block main %}
-    <h1>Your Favorite Items</h1>
-    <p>Here are the movies, series, books, and music you've marked as favorites.</p>
+<div class="container py-4">
+    <h2 class="mb-4">★ Favorites</h2>
+
+    <div class="row row-cols-2 row-cols-sm-2 row-cols-md-4 g-3">
+        {% for folder in folders %}
+            <div class="col">
+                <a href="/favorites/{{ folder['type'] }}" class="text-decoration-none text-reset">
+                    <div class="card h-100 shadow-sm border-warning">
+                        {% if folder['cover_url'] %}
+                            <img src="{{ folder['cover_url'] }}" class="card-img-top" alt="{{ folder['label'] }}" style="aspect-ratio: 2/3; object-fit: cover;">
+                        {% else %}
+                            <div class="card-img-top bg-dark text-white d-flex flex-column justify-content-center align-items-center p-3 text-center" style="aspect-ratio: 2/3;">
+                                <span class="fs-1">{{ folder['icon'] }}</span>
+                                <small class="text-secondary mt-2">No favorites yet</small>
+                            </div>
+                        {% endif %}
+                        <div class="card-body d-flex flex-column">
+                            <h5 class="card-title mb-1">{{ folder['icon'] }} {{ folder['label'] }}</h5>
+                            <small class="text-muted mt-auto">{{ folder['item_count'] }} favorite{{ 's' if folder['item_count'] != 1 else '' }}</small>
+                        </div>
+                    </div>
+                </a>
+            </div>
+        {% endfor %}
+    </div>
+</div>
 {% endblock %}

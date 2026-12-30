@@ -617,3 +617,247 @@ def add_to_wishlist():
 
     flash(f'Added "{title}" to your wishlist!', "success")
     return redirect(f"/wishlist/{wishlist_id}")
+
+
+
+@app.route("/my-lists/add", methods=["POST"])
+def add_to_my_lists():
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    db = get_db()
+    media_id = request.form.get("media_id")
+    status = request.form.get("status", "completed")
+
+    # If coming from Search, find or insert the media record first
+    if not media_id:
+        external_id = (request.form.get("external_id") or "").strip()
+        title = request.form.get("title")
+        media_type = request.form.get("type")
+        year = request.form.get("year") or None
+        cover_url = request.form.get("cover_url") or None
+
+        if not external_id:
+            flash("Missing item ID.", "error")
+            return redirect("/")
+
+        if external_id.startswith("tmdb_"):
+            source = "tmdb"
+        elif external_id.startswith("omdb_"):
+            source = "omdb"
+        elif external_id.startswith("gbooks_"):
+            source = "google_books"
+        elif external_id.startswith("ol_"):
+            source = "openlibrary"
+        elif external_id.startswith("spotify_"):
+            source = "spotify"
+        elif external_id.startswith("itunes_"):
+            source = "itunes"
+        else:
+            source = "unknown"
+
+        existing = db.execute(
+            "SELECT id FROM media WHERE external_id = ?", (external_id,)
+        ).fetchone()
+
+        if existing:
+            media_id = existing["id"]
+        else:
+            cursor = db.execute(
+                "INSERT INTO media (external_id, source, title, type, release_year, cover_url) VALUES (?, ?, ?, ?, ?, ?)",
+                (external_id, source, title, media_type, year, cover_url),
+            )
+            media_id = cursor.lastrowid
+
+    db.execute(
+        """
+        INSERT INTO user_library (user_id, media_id, status)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id, media_id) DO UPDATE SET status = excluded.status
+        """,
+        (session["user_id"], media_id, status),
+    )
+    from_wishlist_id = request.form.get("from_wishlist_id")
+    if from_wishlist_id:
+        wl = db.execute(
+            "SELECT id FROM wishlists WHERE id = ? AND user_id = ?",
+            (from_wishlist_id, session["user_id"]),
+        ).fetchone()
+        if wl:
+            db.execute(
+                "DELETE FROM wishlist_items WHERE wishlist_id = ? AND media_id = ?",
+                (from_wishlist_id, media_id),
+            )
+
+    db.commit()
+
+    if from_wishlist_id:
+        flash("Moved from wishlist to My Lists!", "success")
+    else:
+        flash("Saved to My Lists!", "success")
+
+    return redirect("/my-lists")
+
+
+@app.route("/my-lists/favorite/<int:media_id>", methods=["POST"])
+def toggle_favorite(media_id):
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    db = get_db()
+    db.execute(
+        """
+        UPDATE user_library
+        SET is_favorite = CASE WHEN is_favorite = 1 THEN 0 ELSE 1 END
+        WHERE user_id = ? AND media_id = ?
+        """,
+        (session["user_id"], media_id),
+    )
+    db.commit()
+    return redirect(request.referrer or "/my-lists")
+
+
+@app.route("/my-lists/remove/<int:media_id>", methods=["POST"])
+def remove_from_my_lists(media_id):
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    db = get_db()
+    db.execute(
+        "DELETE FROM user_library WHERE user_id = ? AND media_id = ?",
+        (session["user_id"], media_id),
+    )
+    db.commit()
+    flash("Removed from My Lists.", "success")
+    return redirect("/my-lists")
+
+
+MEDIA_FOLDERS = [
+    {"type": "movie", "label": "Movies", "icon": "🎬"},
+    {"type": "series", "label": "Series", "icon": "📺"},
+    {"type": "book", "label": "Books", "icon": "📚"},
+    {"type": "music", "label": "Music", "icon": "🎵"},
+]
+
+
+def get_library_folders(db, user_id, favorites_only=False):
+    fav_clause = "AND ul.is_favorite = 1" if favorites_only else ""
+    rows = db.execute(
+        f"""
+        SELECT m.type,
+               COUNT(ul.media_id) AS item_count,
+               (
+                   SELECT m2.cover_url
+                   FROM user_library ul2
+                   JOIN media m2 ON ul2.media_id = m2.id
+                   WHERE ul2.user_id = ?
+                     AND m2.type = m.type
+                     {"AND ul2.is_favorite = 1" if favorites_only else ""}
+                     AND m2.cover_url IS NOT NULL
+                   ORDER BY ul2.added_at DESC
+                   LIMIT 1
+               ) AS cover_url
+        FROM user_library ul
+        JOIN media m ON ul.media_id = m.id
+        WHERE ul.user_id = ? {fav_clause}
+        GROUP BY m.type
+        """,
+        (user_id, user_id),
+    ).fetchall()
+
+    stats = {row["type"]: row for row in rows}
+    folders = []
+    for f in MEDIA_FOLDERS:
+        row = stats.get(f["type"])
+        folders.append({
+            "type": f["type"],
+            "label": f["label"],
+            "icon": f["icon"],
+            "item_count": row["item_count"] if row else 0,
+            "cover_url": row["cover_url"] if row else None,
+        })
+    return folders
+
+
+@app.route("/my-lists")
+def my_lists():
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    db = get_db()
+    folders = get_library_folders(db, session["user_id"], favorites_only=False)
+    return render_template("my_lists.html", folders=folders)
+
+
+@app.route("/my-lists/<media_type>")
+def my_lists_folder(media_type):
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    folder = next((f for f in MEDIA_FOLDERS if f["type"] == media_type), None)
+    if folder is None:
+        return redirect("/my-lists")
+
+    db = get_db()
+    items = db.execute(
+        """
+        SELECT m.id, m.title, m.type, m.release_year, m.cover_url,
+               ul.status, ul.is_favorite
+        FROM user_library ul
+        JOIN media m ON ul.media_id = m.id
+        WHERE ul.user_id = ? AND m.type = ?
+        ORDER BY ul.added_at DESC
+        """,
+        (session["user_id"], media_type),
+    ).fetchall()
+
+    return render_template(
+        "library_folder.html",
+        items=items,
+        folder_label=folder["label"],
+        back_url="/my-lists",
+        back_label="My Lists",
+        is_favorites_view=False,
+    )
+
+
+@app.route("/favorites")
+def favorites():
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    db = get_db()
+    folders = get_library_folders(db, session["user_id"], favorites_only=True)
+    return render_template("favorites.html", folders=folders)
+
+
+@app.route("/favorites/<media_type>")
+def favorites_folder(media_type):
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    folder = next((f for f in MEDIA_FOLDERS if f["type"] == media_type), None)
+    if folder is None:
+        return redirect("/favorites")
+
+    db = get_db()
+    items = db.execute(
+        """
+        SELECT m.id, m.title, m.type, m.release_year, m.cover_url,
+               ul.status, ul.is_favorite
+        FROM user_library ul
+        JOIN media m ON ul.media_id = m.id
+        WHERE ul.user_id = ? AND ul.is_favorite = 1 AND m.type = ?
+        ORDER BY ul.added_at DESC
+        """,
+        (session["user_id"], media_type),
+    ).fetchall()
+
+    return render_template(
+        "library_folder.html",
+        items=items,
+        folder_label=f"★ Favorite {folder['label']}",
+        back_url="/favorites",
+        back_label="Favorites",
+        is_favorites_view=True,
+    )

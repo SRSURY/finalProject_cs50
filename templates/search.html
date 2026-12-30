@@ -60,6 +60,14 @@
                                     </select>
                                     <button type="submit" class="btn btn-sm btn-outline-primary w-100">+ Add</button>
                                 </form>
+                                <form action="/my-lists/add" method="post" class="mt-1">
+                                    <input type="hidden" name="external_id" value="{{ item['external_id'] }}">
+                                    <input type="hidden" name="title" value="{{ item['title'] }}">
+                                    <input type="hidden" name="type" value="{{ item['type'] }}">
+                                    <input type="hidden" name="year" value="{{ item['year'] or '' }}">
+                                    <input type="hidden" name="cover_url" value="{{ item['cover_url'] or '' }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-success w-100">✓</button>
+                                </form>
                             {% else %}
                                 <a href="/wishlist" class="btn btn-sm btn-outline-secondary w-100 mt-auto">Create Wishlist</a>
                             {% endif %}
