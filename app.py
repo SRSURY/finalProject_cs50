@@ -152,7 +152,7 @@ def register():
 
         try:
             cursor = db.execute(
-                "INSERT INTO users (username, hash) VALUES (?, ?)",
+                "INSERT INTO users (username, hash, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
                 (username, hashed_password),
             )
             db.commit()
@@ -225,24 +225,46 @@ def settings():
     if request.method == "POST":
         action = request.form.get("action")
 
-        # 1. Update username
+        # 1. Update profile (username, email, bio, avatar)
         if action == "update_profile":
             new_username = request.form.get("username", "").strip()
+            new_email = request.form.get("email", "").strip() or None
+            new_bio = request.form.get("bio", "").strip() or None
+
             if not new_username:
                 flash("Username cannot be empty.", "error")
                 return redirect("/settings")
 
+            # Handle optional avatar upload
+            avatar_file = request.files.get("avatar")
+            new_avatar_url = None
+            if avatar_file and avatar_file.filename:
+                if allowed_file(avatar_file.filename):
+                    ext = avatar_file.filename.rsplit(".", 1)[1].lower()
+                    filename = secure_filename(f"user_{user_id}.{ext}")
+                    avatar_file.save(os.path.join(UPLOAD_FOLDER, filename))
+                    new_avatar_url = f"/static/uploads/avatars/{filename}"
+                else:
+                    flash("Invalid image format. Use PNG, JPG, GIF, or WebP.", "error")
+                    return redirect("/settings")
+
             try:
-                db.execute(
-                    "UPDATE users SET username = ? WHERE id = ?",
-                    (new_username, user_id),
-                )
+                if new_avatar_url:
+                    db.execute(
+                        "UPDATE users SET username = ?, email = ?, bio = ?, avatar_url = ? WHERE id = ?",
+                        (new_username, new_email, new_bio, new_avatar_url, user_id),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE users SET username = ?, email = ?, bio = ? WHERE id = ?",
+                        (new_username, new_email, new_bio, user_id),
+                    )
                 db.commit()
                 flash("Profile updated!", "success")
             except sqlite3.IntegrityError:
                 flash("That username is already taken.", "error")
 
-        # 2. Save preferences (stored in session for now)
+        # 2. Save preferences
         elif action == "update_preferences":
             session["theme"] = request.form.get("theme", "light")
             session["default_media"] = request.form.get("default_media", "all")
@@ -258,8 +280,13 @@ def settings():
 
         return redirect("/settings")
 
-    user = db.execute("SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
-    return render_template("settings.html", user=user)
+    user = db.execute(
+        "SELECT id, username, email, bio, avatar_url, created_at FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+
+    member_for = format_member_since(user["created_at"])
+    return render_template("settings.html", user=user, member_for=member_for)
 
 @app.route("/search")
 def search():
