@@ -5,7 +5,31 @@
 {% block main %}
 <div class="container py-4">
     <h2 class="mb-4">Results for "{{ query }}"</h2>
+    <form action="/search" method="get" class="row g-2 align-items-center mb-4">
+        <input type="hidden" name="q" value="{{ query }}">
 
+        <!-- Filter by media type -->
+        <div class="col-auto">
+            <select name="type" class="form-select form-select-sm" onchange="this.form.submit()">
+                <option value="all" {% if media_filter == 'all' %}selected{% endif %}>All Media</option>
+                <option value="movie" {% if media_filter == 'movie' %}selected{% endif %}>Movies</option>
+                <option value="series" {% if media_filter == 'series' %}selected{% endif %}>Series</option>
+                <option value="book" {% if media_filter == 'book' %}selected{% endif %}>Books</option>
+                <option value="music" {% if media_filter == 'music' %}selected{% endif %}>Music</option>
+            </select>
+        </div>
+
+        <!-- Sort by -->
+        <div class="col-auto">
+            <select name="sort" class="form-select form-select-sm" onchange="this.form.submit()">
+                <option value="relevance" {% if sort_by == 'relevance' %}selected{% endif %}>Sort: Relevance</option>
+                <option value="title_asc" {% if sort_by == 'title_asc' %}selected{% endif %}>Title (A–Z)</option>
+                <option value="title_desc" {% if sort_by == 'title_desc' %}selected{% endif %}>Title (Z–A)</option>
+                <option value="year_desc" {% if sort_by == 'year_desc' %}selected{% endif %}>Release Year (Newest)</option>
+                <option value="year_asc" {% if sort_by == 'year_asc' %}selected{% endif %}>Release Year (Oldest)</option>
+            </select>
+        </div>
+    </form>
     {% if results %}
         <div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 row-cols-lg-5 g-3">
             {% for item in results %}
@@ -21,14 +45,24 @@
                                 <small class="text-muted">{{ item['year'] }}</small>
                             {% endif %}
 
-                            <form action="/wishlist/add" method="post" class="mt-auto pt-2">
-                                <input type="hidden" name="external_id" value="{{ item['external_id'] }}">
-                                <input type="hidden" name="title" value="{{ item['title'] }}">
-                                <input type="hidden" name="type" value="{{ item['type'] }}">
-                                <input type="hidden" name="year" value="{{ item['year'] or '' }}">
-                                <input type="hidden" name="cover_url" value="{{ item['cover_url'] or '' }}">
-                                <button type="submit" class="btn btn-sm btn-outline-primary w-100">+ Wishlist</button>
-                            </form>
+                            {% if user_wishlists %}
+                                <form action="/wishlist/add" method="post" class="mt-auto pt-2">
+                                    <input type="hidden" name="external_id" value="{{ item['external_id'] }}">
+                                    <input type="hidden" name="title" value="{{ item['title'] }}">
+                                    <input type="hidden" name="type" value="{{ item['type'] }}">
+                                    <input type="hidden" name="year" value="{{ item['year'] or '' }}">
+                                    <input type="hidden" name="cover_url" value="{{ item['cover_url'] or '' }}">
+
+                                    <select name="wishlist_id" class="form-select form-select-sm mb-1" required>
+                                        {% for wl in user_wishlists %}
+                                            <option value="{{ wl['id'] }}">{{ wl['name'] }}</option>
+                                        {% endfor %}
+                                    </select>
+                                    <button type="submit" class="btn btn-sm btn-outline-primary w-100">+ Add</button>
+                                </form>
+                            {% else %}
+                                <a href="/wishlist" class="btn btn-sm btn-outline-secondary w-100 mt-auto">Create Wishlist</a>
+                            {% endif %}
                         </div>
                     </div>
                 </div>

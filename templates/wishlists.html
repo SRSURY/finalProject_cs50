@@ -1,61 +1,68 @@
 {% extends "layout.html" %}
 
-{% block title %}Wishlists | My Library{% endblock %}
+{% block title %}My Wishlists | My Library{% endblock %}
 
 {% block main %}
 <div class="container py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2 class="mb-0">My Wishlist</h2>
-        <span class="text-muted">{{ items|length }} item{{ '' if items|length == 1 else 's' }}</span>
+        <h2 class="mb-0">My Wishlists</h2>
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createWishlistModal">
+            + New Wishlist
+        </button>
     </div>
 
-    {% if items %}
+    {% if wishlists %}
         <div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 row-cols-lg-5 g-3">
-            {% for item in items %}
+            {% for wl in wishlists %}
                 <div class="col">
-                    <div class="poster-card">
-                        <a href="/media/{{ item['id'] }}" class="text-decoration-none">
-                            {% if item['cover_url'] %}
-                                <img src="{{ item['cover_url'] }}" alt="{{ item['title'] }}">
+                    <a href="/wishlist/{{ wl['id'] }}" class="text-decoration-none text-reset">
+                        <div class="card h-100 shadow-sm">
+                            {% if wl['cover_url'] %}
+                                <img src="{{ wl['cover_url'] }}" class="card-img-top" alt="{{ wl['name'] }}" style="aspect-ratio: 2/3; object-fit: cover;">
                             {% else %}
-                                <div class="d-flex align-items-center justify-content-center h-100 text-secondary p-3 text-center">
-                                    <span>{{ item['title'] }}</span>
+                                <div class="card-img-top bg-dark text-white d-flex flex-column justify-content-center align-items-center p-3 text-center" style="aspect-ratio: 2/3;">
+                                    <span class="fs-1">📚</span>
+                                    <small class="text-secondary mt-2">Empty Wishlist</small>
                                 </div>
                             {% endif %}
-
-                            <div class="poster-overlay">
-                                <span class="badge bg-secondary align-self-start mb-1 text-capitalize">
-                                    {{ item['type'] }}
-                                </span>
-                                <h6 class="mb-0 text-truncate">{{ item['title'] }}</h6>
-                                {% if item['release_year'] %}
-                                    <small class="text-white-50">{{ item['release_year'] }}</small>
-                                {% endif %}
+                            <div class="card-body d-flex flex-column">
+                                <span class="badge bg-secondary mb-1 align-self-start">{{ wl['genre'] }}</span>
+                                <h6 class="card-title mb-1">{{ wl['name'] }}</h6>
+                                <small class="text-muted mt-auto">{{ wl['item_count'] }} item{{ 's' if wl['item_count'] != 1 else '' }}</small>
                             </div>
-                        </a>
-                        <form action="/wishlist/add" method="post" class="mt-2">
-                            <input type="hidden" name="title" value="{{ item['title'] }}">
-                            <input type="hidden" name="type" value="{{ item['type'] }}">
-                            <input type="hidden" name="year" value="{{ item['year'] or '' }}">
-                            <input type="hidden" name="cover_url" value="{{ item['cover_url'] or '' }}">
-                            <button type="submit" class="btn btn-sm btn-outline-primary w-100">+ Wishlist</button>
-                        </form>
-                        <!-- Remove button shown on hover -->
-                        <form action="/wishlist/remove/{{ item['id'] }}" method="post" class="poster-remove">
-                            <button type="submit" class="btn btn-sm btn-danger rounded-circle" title="Remove">
-                                &times;
-                            </button>
-                        </form>
-
-                    </div>
+                        </div>
+                    </a>
                 </div>
             {% endfor %}
         </div>
     {% else %}
-        <div class="text-center py-5 text-muted">
-            <p class="mb-3">Your wishlist is empty.</p>
-            <a href="/" class="btn btn-primary">Browse Library</a>
-        </div>
+        <p class="text-muted">You don't have any wishlists yet. Click <strong>+ New Wishlist</strong> to create one!</p>
     {% endif %}
+</div>
+
+<!-- Create Wishlist Modal -->
+<div class="modal fade" id="createWishlistModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form action="/wishlist/create" method="post" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Create New Wishlist</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label for="wishlistName" class="form-label">Wishlist Name</label>
+                    <input type="text" class="form-control" id="wishlistName" name="name" placeholder="e.g., Sci-Fi Favorites, Summer Reads" required>
+                </div>
+                <div class="mb-3">
+                    <label for="wishlistGenre" class="form-label">Genre / Category</label>
+                    <input type="text" class="form-control" id="wishlistGenre" name="genre" placeholder="e.g., Sci-Fi, Movies, Chill Music">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Create</button>
+            </div>
+        </form>
+    </div>
 </div>
 {% endblock %}

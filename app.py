@@ -20,11 +20,30 @@ def close_db(error=None):
     if db is not None:
         db.close()
 
+def get_spotify_token():
+    client_id = os.getenv("SPOTIFY_CLIENT_ID")
+    client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        return None
+
+    try:
+        res = requests.post(
+            "https://accounts.spotify.com/api/token",
+            data={"grant_type": "client_credentials"},
+            auth=(client_id, client_secret),
+            timeout=5,
+        )
+        if res.ok:
+            return res.json().get("access_token")
+    except requests.RequestException:
+        pass
+    return None
 
 app = Flask(__name__, instance_relative_config=True)
 app.config["DATABASE"] = os.path.join(app.instance_path, "library.db")
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY")
 app.teardown_appcontext(close_db)
+
 
 
 @app.route("/")
@@ -210,6 +229,211 @@ def settings():
     user = db.execute("SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
     return render_template("settings.html", user=user)
 
+@app.route("/search")
+def search():
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    query = request.args.get("q", "").strip()
+    media_filter = request.args.get("type", "all")   # all, movie, series, book, music
+    sort_by = request.args.get("sort", "relevance")  # relevance, title_asc, title_desc, year_desc, year_asc
+
+    if not query:
+        return redirect("/")
+
+    results = []
+
+    # 1. Movies & Series (TMDB)
+    if media_filter in("all", "movie", "series"):
+        tmdb_key = os.getenv("TMDB_API_KEY")
+        if tmdb_key:
+            try:
+                tmdb_res = requests.get(
+                    "https://api.themoviedb.org/3/search/multi",
+                    params={"api_key": tmdb_key, "query": query, "page": 1},
+                    timeout=5,
+                )
+                if tmdb_res.ok:
+                    for item in tmdb_res.json().get("results", []):
+                        media_type = item.get("media_type")
+                        if media_type not in ("movie", "tv"):
+                            continue
+
+                        poster = item.get("poster_path")
+                        date_str = item.get("release_date") or item.get("first_air_date") or ""
+
+                        results.append({
+                            "external_id": f"tmdb_{media_type}_{item.get('id')}",
+                            "title": item.get("title") or item.get("name") or "Untitled",
+                            "type": "movie" if media_type == "movie" else "series",
+                            "year": date_str[:4] if date_str else None,
+                            "cover_url": f"https://image.tmdb.org/t/p/w500{poster}" if poster else None,
+                        })
+            except requests.RequestException:
+                pass
+
+        # OMDb (Movies & Series)
+            omdb_key = os.getenv("OMDB_API_KEY")
+            if omdb_key:
+                try:
+                    omdb_res = requests.get(
+                        "https://www.omdbapi.com/",
+                        params={"apikey": omdb_key, "s": query},
+                        timeout=5,
+                    )
+                    if omdb_res.ok and omdb_res.json().get("Response") == "True":
+                        for item in omdb_res.json().get("Search", [])[:6]:
+                            item_type = item.get("Type")
+                            if item_type not in ("movie", "series"):
+                                continue
+        
+                            poster = item.get("Poster")
+                            results.append({
+                                "external_id": f"omdb_{item.get('imdbID')}",
+                                "title": item.get("Title", "Untitled"),
+                                "type": item_type,
+                                "year": item.get("Year", "")[:4] or None,
+                                "cover_url": poster if poster and poster != "N/A" else None,
+                            })
+                except requests.RequestException:
+                    pass
+        pass
+
+    # 2. Books (Google Books)
+    if media_filter in ("all", "book"):
+        google_key = os.getenv("GOOGLE_BOOKS_API_KEY")
+        if google_key:
+            try:
+                gb_res = requests.get(
+                    "https://www.googleapis.com/books/v1/volumes",
+                    params={"q": query, "maxResults": 6, "key": google_key},
+                    timeout=5,
+                )
+                if gb_res.ok:
+                    for item in gb_res.json().get("items", []):
+                        info = item.get("volumeInfo", {})
+                        image_links = info.get("imageLinks", {})
+                        date_str = info.get("publishedDate", "")
+
+                        results.append({
+                            "external_id": f"gbooks_{item.get('id')}",
+                            "title": info.get("title", "Untitled"),
+                            "type": "book",
+                            "year": date_str[:4] if date_str else None,
+                            "cover_url": image_links.get("thumbnail"),
+                        })
+            except requests.RequestException:
+                pass
+            # 3. Books (Open Library)
+
+            try:
+                book_res = requests.get(
+                    "https://openlibrary.org/search.json",
+                    params={"q": query, "limit": 6},
+                    timeout=5,
+                )
+                if book_res.ok:
+                    for doc in book_res.json().get("docs", []):
+                        cover_id = doc.get("cover_i")
+                        results.append({
+                            "external_id": f"ol_{doc.get('key', '').replace('/works/', '')}",
+                            "title": doc.get("title", "Untitled"),
+                            "type": "book",
+                            "year": doc.get("first_publish_year"),
+                            "cover_url": f"https://covers.openlibrary.org/b/id/{cover_id}-M.jpg" if cover_id else None,
+                        })
+            except requests.RequestException:
+                pass
+        pass
+
+    if media_filter in ("all", "music"):
+
+        # 4. Music (Spotify)
+        sp_token = get_spotify_token()
+        if sp_token:
+            try:
+                sp_res = requests.get(
+                    "https://api.spotify.com/v1/search",
+                    headers={"Authorization": f"Bearer {sp_token}"},
+                    params={"q": query, "type": "album", "limit": 6},
+                    timeout=5,
+                )
+                if sp_res.ok:
+                    for album in sp_res.json().get("albums", {}).get("items", []):
+                        images = album.get("images", [])
+                        cover_url = images[0]["url"] if images else None
+                        date_str = album.get("release_date", "")
+
+                        results.append({
+                            "external_id": f"spotify_{album.get('id')}",
+                            "title": album.get("name", "Untitled"),
+                            "type": "music",
+                            "year": date_str[:4] if date_str else None,
+                            "cover_url": cover_url,
+                        })
+            except requests.RequestException:
+                pass
+
+        
+        # 5. Music (iTunes)
+        try:
+            music_res = requests.get(
+                "https://itunes.apple.com/search",
+                params={"term": query, "entity": "album", "limit": 6},
+                timeout=5,
+            )
+            if music_res.ok:
+                for album in music_res.json().get("results", []):
+                    artwork = album.get("artworkUrl100")
+                    cover_url = artwork.replace("100x100bb", "600x600bb") if artwork else None
+                    date_str = album.get("releaseDate", "")
+
+                    results.append({
+                        "external_id": f"itunes_{album.get('collectionId')}",
+                        "title": album.get("collectionName", "Untitled"),
+                        "type": "music",
+                        "year": date_str[:4] if date_str else None,
+                        "cover_url": cover_url,
+                    })
+        except requests.RequestException:
+            pass
+
+        pass
+
+    if media_filter != "all":
+        results = [item for item in results if item["type"] == media_filter]
+
+    # Sort results
+    def get_year(item):
+        try:
+            return int(item["year"])
+        except (TypeError, ValueError):
+            return 0
+
+    if sort_by == "title_asc":
+        results.sort(key=lambda x: (x["title"] or "").lower())
+    elif sort_by == "title_desc":
+        results.sort(key=lambda x: (x["title"] or "").lower(), reverse=True)
+    elif sort_by == "year_desc":
+        results.sort(key=get_year, reverse=True)
+    elif sort_by == "year_asc":
+        # Push items with no year to the bottom
+        results.sort(key=lambda x: get_year(x) if get_year(x) > 0 else 9999)
+
+    db = get_db()
+    user_wishlists = db.execute(
+        "SELECT id, name FROM wishlists WHERE user_id = ? ORDER BY name ASC",
+        (session["user_id"],),
+    ).fetchall()
+
+    return render_template(
+        "search.html",
+        query=query,
+        results=results,
+        media_filter=media_filter,
+        sort_by=sort_by,
+        user_wishlists=user_wishlists,
+    )
 
 @app.route("/wishlist")
 def wishlist():
@@ -217,148 +441,159 @@ def wishlist():
         return redirect("/login")
 
     db = get_db()
-    items = db.execute(
+    wishlists = db.execute(
         """
-        SELECT m.id, m.title, m.type, m.release_year, m.cover_url
+        SELECT w.id, w.name, w.genre,
+               COUNT(wi.media_id) AS item_count,
+               (
+                   SELECT m.cover_url
+                   FROM wishlist_items wi2
+                   JOIN media m ON wi2.media_id = m.id
+                   WHERE wi2.wishlist_id = w.id AND m.cover_url IS NOT NULL
+                   ORDER BY wi2.added_at DESC
+                   LIMIT 1
+               ) AS cover_url
         FROM wishlists w
-        JOIN media m ON w.media_id = m.id
+        LEFT JOIN wishlist_items wi ON w.id = wi.wishlist_id
         WHERE w.user_id = ?
-        ORDER BY w.added_at DESC
+        GROUP BY w.id
+        ORDER BY w.created_at DESC
         """,
         (session["user_id"],),
     ).fetchall()
 
-    return render_template("wishlists.html", items=items)
+    return render_template("wishlists.html", wishlists=wishlists)
 
 
-@app.route("/wishlist/remove/<int:media_id>", methods=["POST"])
-def remove_from_wishlist(media_id):
+@app.route("/wishlist/create", methods=["POST"])
+def create_wishlist():
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    name = (request.form.get("name") or "").strip()
+    genre = (request.form.get("genre") or "").strip() or "General"
+
+    if not name:
+        flash("Wishlist name cannot be empty.", "error")
+        return redirect("/wishlist")
+
+    db = get_db()
+    db.execute(
+        "INSERT INTO wishlists (user_id, name, genre) VALUES (?, ?, ?)",
+        (session["user_id"], name, genre),
+    )
+    db.commit()
+
+    flash(f'Created wishlist "{name}"!', "success")
+    return redirect("/wishlist")
+
+
+@app.route("/wishlist/<int:wishlist_id>")
+def view_wishlist(wishlist_id):
+    if session.get("user_id") is None:
+        return redirect("/login")
+
+    db = get_db()
+    wl = db.execute(
+        "SELECT * FROM wishlists WHERE id = ? AND user_id = ?",
+        (wishlist_id, session["user_id"]),
+    ).fetchone()
+
+    if wl is None:
+        flash("Wishlist not found.", "error")
+        return redirect("/wishlist")
+
+    items = db.execute(
+        """
+        SELECT m.id, m.title, m.type, m.release_year, m.cover_url
+        FROM wishlist_items wi
+        JOIN media m ON wi.media_id = m.id
+        WHERE wi.wishlist_id = ?
+        ORDER BY wi.added_at DESC
+        """,
+        (wishlist_id,),
+    ).fetchall()
+
+    return render_template("wishlist_detail.html", wishlist=wl, items=items)
+
+
+@app.route("/wishlist/<int:wishlist_id>/remove/<int:media_id>", methods=["POST"])
+def remove_from_wishlist(wishlist_id, media_id):
+    if session.get("user_id") is None:
+        return redirect("/login")
+    db = get_db()
+    # Verify the wishlist belongs to the logged-in user
+    wl = db.execute(
+        "SELECT id FROM wishlists WHERE id = ? AND user_id = ?",
+        (wishlist_id, session["user_id"]),
+    ).fetchone()
+
+    if wl:
+        db.execute(
+            "DELETE FROM wishlist_items WHERE wishlist_id = ? AND media_id = ?",
+            (wishlist_id, media_id),
+        )
+        db.commit()
+        flash("Removed from wishlist.", "success")
+
+    return redirect(f"/wishlist/{wishlist_id}")
+
+
+@app.route("/wishlist/<int:wishlist_id>/delete", methods=["POST"])
+def delete_wishlist(wishlist_id):
     if session.get("user_id") is None:
         return redirect("/login")
 
     db = get_db()
     db.execute(
-        "DELETE FROM wishlists WHERE user_id = ? AND media_id = ?",
-        (session["user_id"], media_id),
+        "DELETE FROM wishlists WHERE id = ? AND user_id = ?",
+        (wishlist_id, session["user_id"]),
     )
     db.commit()
-    flash("Removed from wishlist.", "success")
+    flash("Wishlist deleted.", "success")
     return redirect("/wishlist")
-
-
-
-@app.route("/search")
-def search():
-    if session.get("user_id") is None:
-        return redirect("/login")
-
-    query = request.args.get("q", "").strip()
-    if not query:
-        return redirect("/")
-
-    results = []
-
-    # 1. Movies & Series (TMDB)
-    tmdb_key = os.getenv("TMDB_API_KEY")
-    if tmdb_key:
-        try:
-            tmdb_res = requests.get(
-                "https://api.themoviedb.org/3/search/multi",
-                params={"api_key": tmdb_key, "query": query, "page": 1},
-                timeout=5,
-            )
-            if tmdb_res.ok:
-                for item in tmdb_res.json().get("results", []):
-                    media_type = item.get("media_type")
-                    if media_type not in ("movie", "tv"):
-                        continue
-
-                    poster = item.get("poster_path")
-                    date_str = item.get("release_date") or item.get("first_air_date") or ""
-
-                    results.append({
-                        "external_id": f"tmdb_{media_type}_{item.get('id')}",
-                        "title": item.get("title") or item.get("name") or "Untitled",
-                        "type": "movie" if media_type == "movie" else "series",
-                        "year": date_str[:4] if date_str else None,
-                        "cover_url": f"https://image.tmdb.org/t/p/w500{poster}" if poster else None,
-                    })
-        except requests.RequestException:
-            pass
-
-    # 2. Books (Open Library)
-    try:
-        book_res = requests.get(
-            "https://openlibrary.org/search.json",
-            params={"q": query, "limit": 6},
-            timeout=5,
-        )
-        if book_res.ok:
-            for doc in book_res.json().get("docs", []):
-                cover_id = doc.get("cover_i")
-                results.append({
-                    "external_id": f"ol_{doc.get('key', '').replace('/works/', '')}",
-                    "title": doc.get("title", "Untitled"),
-                    "type": "book",
-                    "year": doc.get("first_publish_year"),
-                    "cover_url": f"https://covers.openlibrary.org/b/id/{cover_id}-M.jpg" if cover_id else None,
-                })
-    except requests.RequestException:
-        pass
-
-    # 3. Music (iTunes Search API)
-    try:
-        music_res = requests.get(
-            "https://itunes.apple.com/search",
-            params={"term": query, "entity": "album", "limit": 6},
-            timeout=5,
-        )
-        if music_res.ok:
-            for album in music_res.json().get("results", []):
-                artwork = album.get("artworkUrl100")
-                # Upgrade iTunes artwork from 100x100 to 600x600 for crisp posters
-                cover_url = artwork.replace("100x100bb", "600x600bb") if artwork else None
-                date_str = album.get("releaseDate", "")
-
-                results.append({
-                    "external_id": f"itunes_{album.get('collectionId')}",
-                    "title": album.get("collectionName", "Untitled"),
-                    "type": "music",
-                    "year": date_str[:4] if date_str else None,
-                    "cover_url": cover_url,
-                })
-    except requests.RequestException:
-        pass
-
-    return render_template("search.html", query=query, results=results)
-
 
 @app.route("/wishlist/add", methods=["POST"])
 def add_to_wishlist():
     if session.get("user_id") is None:
         return redirect("/login")
 
+    wishlist_id = request.form.get("wishlist_id")
     external_id = (request.form.get("external_id") or "").strip()
     title = request.form.get("title")
     media_type = request.form.get("type")
     year = request.form.get("year") or None
     cover_url = request.form.get("cover_url") or None
 
-    if not external_id:
-        flash("Missing item ID. Please refresh your search results and try again.", "error")
-        return redirect("/")
+    if not wishlist_id or not external_id:
+        flash("Please select a wishlist first.", "error")
+        return redirect("/wishlist")
 
-    # Derive the API source from the external_id prefix
     if external_id.startswith("tmdb_"):
         source = "tmdb"
+    elif external_id.startswith("omdb_"):
+        source = "omdb"
+    elif external_id.startswith("gbooks_"):
+        source = "google_books"
     elif external_id.startswith("ol_"):
         source = "openlibrary"
+    elif external_id.startswith("spotify_"):
+        source = "spotify"
     elif external_id.startswith("itunes_"):
         source = "itunes"
     else:
         source = "unknown"
 
     db = get_db()
+
+    # Verify the target wishlist belongs to the user
+    wl = db.execute(
+        "SELECT id FROM wishlists WHERE id = ? AND user_id = ?",
+        (wishlist_id, session["user_id"]),
+    ).fetchone()
+    if wl is None:
+        flash("Invalid wishlist.", "error")
+        return redirect("/wishlist")
 
     existing = db.execute(
         "SELECT id FROM media WHERE external_id = ?",
@@ -375,10 +610,10 @@ def add_to_wishlist():
         media_id = cursor.lastrowid
 
     db.execute(
-        "INSERT OR IGNORE INTO wishlists (user_id, media_id) VALUES (?, ?)",
-        (session["user_id"], media_id),
+        "INSERT OR IGNORE INTO wishlist_items (wishlist_id, media_id) VALUES (?, ?)",
+        (wishlist_id, media_id),
     )
     db.commit()
 
     flash(f'Added "{title}" to your wishlist!', "success")
-    return redirect("/wishlist")
+    return redirect(f"/wishlist/{wishlist_id}")
