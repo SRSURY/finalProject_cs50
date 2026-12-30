@@ -1,6 +1,8 @@
 import os
 import sqlite3
 import requests
+from datetime import datetime, timezone
+from werkzeug.utils import secure_filename
 from dotenv import load_dotenv
 from flask import Flask, current_app, g,  redirect, render_template, session, request, flash
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -42,6 +44,36 @@ def get_spotify_token():
 app = Flask(__name__, instance_relative_config=True)
 app.config["DATABASE"] = os.path.join(app.instance_path, "library.db")
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY")
+UPLOAD_FOLDER = os.path.join(app.root_path, "static", "uploads", "avatars")
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
+
+
+def allowed_file(filename):
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def format_member_since(created_at_str):
+    if not created_at_str:
+        return "just joined"
+    try:
+        created = datetime.strptime(created_at_str[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        days = (now - created).days
+
+        if days < 1:
+            return "today"
+        elif days < 30:
+            return f"{days} day{'s' if days != 1 else ''}"
+        elif days < 365:
+            months = days // 30
+            return f"{months} month{'s' if months != 1 else ''}"
+        else:
+            years = days // 365
+            return f"{years} year{'s' if years != 1 else ''}"
+    except ValueError:
+        return "a while"
+    
 app.teardown_appcontext(close_db)
 
 
